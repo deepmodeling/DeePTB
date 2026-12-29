@@ -4,8 +4,6 @@ import os
 import numpy as np
 import h5py
 
-import torch
-
 from .. import (
     AtomicData,
     AtomicDataDict,
@@ -20,11 +18,17 @@ orbitalLId = {0:"s", 1:"p", 2:"d", 3:"f"}
 
 def _abacus_h5_reader(h5file_path, AtomicData_options):
     data = h5py.File(h5file_path, "r")
+    options = dict(AtomicData_options)
+    if "eigenvalues" in data and "kpoints" in data:
+        # Let AtomicData wrap the band labels as nested tensors for batching.
+        options[AtomicDataDict.KPOINT_KEY] = data["kpoints"][:]
+        options[AtomicDataDict.ENERGY_EIGENVALUE_KEY] = data["eigenvalues"][:]
+
     atomic_data = AtomicData.from_points(
         pos = data["pos"][:],
         cell = data["cell"][:],
         atomic_numbers = data["atomic_numbers"][:],
-        **AtomicData_options,
+        **options,
     )
     if "hamiltonian_blocks" in data:
         basis = {}
@@ -37,9 +41,6 @@ def _abacus_h5_reader(h5file_path, AtomicData_options):
         #     atomic_data = e3(atomic_data.to_dict())
         # atomic_data = AtomicData.from_dict(atomic_data)
 
-    if "eigenvalues" in data and "kpionts" in data:
-        atomic_data[AtomicDataDict.KPOINT_KEY] = torch.as_tensor(data["kpoints"][:], dtype=torch.get_default_dtype())
-        atomic_data[AtomicDataDict.ENERGY_EIGENVALUE_KEY] = torch.as_tensor(data["eigenvalues"][:], dtype=torch.get_default_dtype())
     return atomic_data
 
 # Lazy loading class, built for large dataset.
