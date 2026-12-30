@@ -15,11 +15,12 @@ from ._base_datasets import AtomicDataset, AtomicInMemoryDataset
 from dptb.data.interfaces.ham_to_feature import block_to_feature
 
 orbitalLId = {0:"s", 1:"p", 2:"d", 3:"f"}
+_BAND_LABELS = ("kpoints", "eigenvalues")
 
-def _abacus_h5_reader(h5file_path, AtomicData_options):
-    data = h5py.File(h5file_path, "r")
+
+def _abacus_h5_reader(data, AtomicData_options):
     options = dict(AtomicData_options)
-    if "eigenvalues" in data and "kpoints" in data:
+    if all(key in data for key in _BAND_LABELS):
         # Let AtomicData wrap the band labels as nested tensors for batching.
         options[AtomicDataDict.KPOINT_KEY] = data["kpoints"][:]
         options[AtomicDataDict.ENERGY_EIGENVALUE_KEY] = data["eigenvalues"][:]
@@ -63,8 +64,8 @@ class ABACUSDataset(AtomicDataset):
     def get(self, idx):
         name = self.file_name[idx]
         h5_file = os.path.join(self.preprocess_dir, name)
-        atomic_data = _abacus_h5_reader(h5_file, self.AtomicData_options)
-        return atomic_data
+        with h5py.File(h5_file, "r") as frame:
+            return _abacus_h5_reader(frame, self.AtomicData_options)
     
     def len(self) -> int:
         return self.num_examples
@@ -72,6 +73,7 @@ class ABACUSDataset(AtomicDataset):
 # In memory version.
 
 class ABACUSInMemoryDataset(AtomicInMemoryDataset):
+    """Load a manifest whose HDF5 frames all have the band label pair or all lack it."""
 
     def __init__(
             self,
@@ -96,9 +98,25 @@ class ABACUSInMemoryDataset(AtomicInMemoryDataset):
 
     def get_data(self):
         data = []
+        labeled_file = None
+        unlabeled = None
         for name in self.file_name:
             h5_file = os.path.join(self.preprocess_dir, name)
-            data.append(_abacus_h5_reader(h5_file, self.AtomicData_options))
+            with h5py.File(h5_file, "r") as frame:
+                missing = [key for key in _BAND_LABELS if key not in frame]
+                if missing:
+                    unlabeled = (name, ", ".join(missing))
+                else:
+                    labeled_file = name
+
+                if labeled_file is not None and unlabeled is not None:
+                    unlabeled_file, missing_labels = unlabeled
+                    raise ValueError(
+                        "Mixed band label availability in ABACUS HDF5 files. "
+                        f"'{labeled_file}' contains both kpoints and eigenvalues, "
+                        f"but '{unlabeled_file}' is missing {missing_labels}."
+                    )
+                data.append(_abacus_h5_reader(frame, self.AtomicData_options))
         return data
     
     @property
