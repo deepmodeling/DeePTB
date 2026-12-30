@@ -44,9 +44,36 @@ def _abacus_h5_reader(data, AtomicData_options):
 
     return atomic_data
 
+
+def _read_abacus_manifest(preprocess_dir, file_names, *, atomic_data_options=None):
+    """Validate band label availability, reading only HDF5 keys unless loading frames."""
+    data = []
+    labeled_file = None
+    unlabeled = None
+    for name in file_names:
+        with h5py.File(os.path.join(preprocess_dir, name), "r") as frame:
+            missing = [key for key in _BAND_LABELS if key not in frame]
+            if missing:
+                unlabeled = (name, ", ".join(missing))
+            else:
+                labeled_file = name
+
+            if labeled_file is not None and unlabeled is not None:
+                unlabeled_file, missing_labels = unlabeled
+                raise ValueError(
+                    "Mixed band label availability in ABACUS HDF5 files. "
+                    f"'{labeled_file}' contains both kpoints and eigenvalues, "
+                    f"but '{unlabeled_file}' is missing {missing_labels}."
+                )
+            if atomic_data_options is not None:
+                data.append(_abacus_h5_reader(frame, atomic_data_options))
+    return data
+
+
 # Lazy loading class, built for large dataset.
 
 class ABACUSDataset(AtomicDataset):
+    """Check band label consistency at construction and load frames on demand."""
 
     def __init__(
             self,
@@ -60,6 +87,7 @@ class ABACUSDataset(AtomicDataset):
         self.file_name = np.loadtxt(os.path.join(self.preprocess_dir, 'AtomicData_file.txt'), dtype=str)
         self.AtomicData_options = AtomicData_options
         self.num_examples = len(self.file_name)
+        _read_abacus_manifest(self.preprocess_dir, self.file_name)
 
     def get(self, idx):
         name = self.file_name[idx]
@@ -97,27 +125,9 @@ class ABACUSInMemoryDataset(AtomicInMemoryDataset):
         )
 
     def get_data(self):
-        data = []
-        labeled_file = None
-        unlabeled = None
-        for name in self.file_name:
-            h5_file = os.path.join(self.preprocess_dir, name)
-            with h5py.File(h5_file, "r") as frame:
-                missing = [key for key in _BAND_LABELS if key not in frame]
-                if missing:
-                    unlabeled = (name, ", ".join(missing))
-                else:
-                    labeled_file = name
-
-                if labeled_file is not None and unlabeled is not None:
-                    unlabeled_file, missing_labels = unlabeled
-                    raise ValueError(
-                        "Mixed band label availability in ABACUS HDF5 files. "
-                        f"'{labeled_file}' contains both kpoints and eigenvalues, "
-                        f"but '{unlabeled_file}' is missing {missing_labels}."
-                    )
-                data.append(_abacus_h5_reader(frame, self.AtomicData_options))
-        return data
+        return _read_abacus_manifest(
+            self.preprocess_dir, self.file_name, atomic_data_options=self.AtomicData_options
+        )
     
     @property
     def raw_file_names(self):

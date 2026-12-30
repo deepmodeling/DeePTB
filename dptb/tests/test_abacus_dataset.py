@@ -42,6 +42,7 @@ def test_abacus_hdf5_band_labels_per_frame(tmp_path, dataset_class):
 
 
 @pytest.mark.regression
+@pytest.mark.parametrize("dataset_class", [ABACUSDataset, ABACUSInMemoryDataset])
 @pytest.mark.parametrize(
     "labeled_first", [True, False], ids=["labeled-first", "unlabeled-first"]
 )
@@ -49,8 +50,8 @@ def test_abacus_hdf5_band_labels_per_frame(tmp_path, dataset_class):
     "missing_labels",
     [("kpoints",), ("eigenvalues",), ("kpoints", "eigenvalues")],
 )
-def test_abacus_in_memory_rejects_mixed_band_labels(
-    tmp_path, labeled_first, missing_labels
+def test_abacus_rejects_mixed_band_labels(
+    tmp_path, dataset_class, labeled_first, missing_labels
 ):
     labels = {"kpoints": [[0.0, 0.0, 0.0]], "eigenvalues": [[-3.0, 2.0]]}
     _write_frame(tmp_path / "labeled.h5", **labels)
@@ -64,7 +65,7 @@ def test_abacus_in_memory_rejects_mixed_band_labels(
     (tmp_path / "AtomicData_file.txt").write_text("\n".join(frames) + "\n")
 
     with pytest.raises(ValueError, match="Mixed band label availability") as exc_info:
-        ABACUSInMemoryDataset(
+        dataset_class(
             root=str(tmp_path),
             preprocess_dir=str(tmp_path),
             AtomicData_options={"r_max": 1.0, "pbc": True},
@@ -74,12 +75,13 @@ def test_abacus_in_memory_rejects_mixed_band_labels(
 
 
 @pytest.mark.regression
-def test_abacus_in_memory_loads_frames_without_complete_band_labels(tmp_path):
+@pytest.mark.parametrize("dataset_class", [ABACUSDataset, ABACUSInMemoryDataset])
+def test_abacus_loads_frames_without_complete_band_labels(tmp_path, dataset_class):
     (tmp_path / "AtomicData_file.txt").write_text("frame1.h5\nframe2.h5\n")
     _write_frame(tmp_path / "frame1.h5")
     _write_frame(tmp_path / "frame2.h5", kpoints=[[0.0, 0.0, 0.0]])
 
-    dataset = ABACUSInMemoryDataset(
+    dataset = dataset_class(
         root=str(tmp_path),
         preprocess_dir=str(tmp_path),
         AtomicData_options={"r_max": 1.0, "pbc": True},
